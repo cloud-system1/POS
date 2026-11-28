@@ -30,7 +30,100 @@ async function refreshLateWarning(){
 async function load(){
   refreshLateWarning();const run=++seq,k=current; $('heading').textContent=modules[k];$('hint').textContent='';$('tools').replaceChildren();$('tools').hidden=true;$('results').textContent='Loading…';try{const d=await api(k);if(run!==seq)return;const p=$('results'), tools=$('tools');p.replaceChildren();
 if(k==='terminals'){const [dv,ov]=await Promise.all([api('devices'),api('/api/admin/outlets')]);if(run!==seq)return;tools.hidden=false;tools.append(el('h2','Register a cashier PC'));const code=el('output');tools.append(button('Generate one-time code',async()=>{if(!confirm('Generate a new registration code?'))return;const r=await api('registration-code','POST',{});code.textContent=r.code}),code,el('p','Enter this private code and a unique POS- device ID on the cashier computer. Then refresh this page and assign the registered device below. Codes remain valid until used.'));const dev=field(tools,'Registered device',select(dv.devices.filter(x=>!x.revoked_at&&!d.terminals.some(t=>t.device_id===x.device_id)),'device_id',x=>x.device_id)),out=field(tools,'Outlet',select(ov.outlets.filter(x=>Number(x.is_active)===1),'outlet_id',x=>x.outlet_name)),name=field(tools,'Terminal name',input());tools.append(button('Assign terminal',()=>mutate('terminals','POST',{deviceId:dev.value,outletId:out.value,terminalName:name.value})));table(p,d.terminals,[['Terminal','terminal_name'],['Device','device_id'],['Outlet','outlet_name'],['Status',r=>r.revoked_at?'Revoked':status(r)]],r=>[button(Number(r.is_active)?'Disable':'Enable',()=>mutate(k,'PATCH',{terminalId:r.terminal_id,isActive:Number(r.is_active)?0:1}))]);}
-else if(k==='cashiers'){const ov=await api('/api/admin/outlets');if(run!==seq)return;tools.hidden=false;const users=[...new Map(d.cashiers.map(x=>[x.user_id,x])).values()];const u=field(tools,'Cashier',select(users.filter(x=>Number(x.is_active)===1),'user_id',x=>x.username)),o=field(tools,'Outlet',select(ov.outlets.filter(x=>Number(x.is_active)===1),'outlet_id',x=>x.outlet_name));tools.append(button('Assign cashier',()=>mutate('assignments','POST',{userId:u.value,outletId:o.value})));table(p,d.cashiers,[['Name','full_name'],['Username','username'],['Outlet','outlet_name'],['Account',status],['Assignment',r=>Number(r.assignment_active)?'Active':'Inactive']],r=>[button(Number(r.is_active)?'Disable account':'Enable account',()=>mutate(k,'PATCH',{userId:r.user_id,isActive:Number(r.is_active)?0:1}))]);}
+else if(k==='cashiers'){const ov=await api('/api/admin/outlets');if(run!==seq)return;tools.hidden=false;const users=[...new Map(d.cashiers.map(x=>[x.user_id,x])).values()];const u=field(tools,'Cashier',select(users.filter(x=>Number(x.is_active)===1),'user_id',x=>x.username)),o=field(tools,'Outlet',select(ov.outlets.filter(x=>Number(x.is_active)===1),'outlet_id',x=>x.outlet_name));tools.append(button('Assign cashier',()=>mutate('assignments','POST',{userId:u.value,outletId:o.value})));table(p,d.cashiers,[['Name','full_name'],['Username','username'],['Outlet','outlet_name'],['Account',status],
+   ['Login type','credential_type'],
+   ['Failed attempts',r=>Date.parse(r.locked_until)<=Date.now()?0:Number(r.failed_attempts||0)],
+   ['Login status',r=>Date.parse(r.locked_until)>Date.now()?'Locked until '+new Date(r.locked_until).toLocaleString():'Available'],
+   ['Assignment',r=>Number(r.assignment_active)?'Active':'Inactive']],r=>[
+    button(Number(r.is_active)?'Disable account':'Enable account',
+      ()=>mutate(k,'PATCH',{userId:r.user_id,isActive:Number(r.is_active)?0:1})),
+
+    button('Unlock account',()=>{
+      if(confirm('Unlock cashier '+r.username+'?'))
+        return mutate(k,'PATCH',{userId:r.user_id,action:'unlock'});
+    }),
+
+    button('Reset PIN',()=>{
+      const dialog=document.createElement('dialog');
+      const form=document.createElement('form');
+      form.method='dialog';
+
+      const heading=document.createElement('h3');
+      heading.textContent='Reset PIN: '+r.username;
+
+      const pin=document.createElement('input');
+      pin.type='password';
+      pin.inputMode='numeric';
+      pin.maxLength=4;
+      pin.pattern='[0-9]{4}';
+      pin.required=true;
+      pin.placeholder='New 4-digit PIN';
+      pin.autocomplete='new-password';
+
+      const again=pin.cloneNode();
+      again.placeholder='Confirm PIN';
+
+      const save=document.createElement('button');
+      save.type='submit';
+      save.textContent='Save PIN';
+
+      const cancel=document.createElement('button');
+      cancel.type='button';
+      cancel.textContent='Cancel';
+      cancel.onclick=()=>dialog.close();
+
+      const msg=document.createElement('p');
+
+      form.append(heading,pin,again,save,cancel,msg);
+      dialog.append(form);
+      document.body.append(dialog);
+
+      dialog.addEventListener('close',()=>dialog.remove());
+
+      form.onsubmit=async event=>{
+        event.preventDefault();
+
+        if(!/^[0-9]{4}$/.test(pin.value)||pin.value!==again.value){
+          msg.textContent='Enter matching four-digit PINs.';
+          return;
+        }
+
+        save.disabled=true;
+        cancel.disabled=true;
+
+        try{
+          const response=await fetch('/api/admin/cashiers/reset-password',{
+            method:'POST',
+            credentials:'same-origin',
+            cache:'no-store',
+            headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({
+              username:r.username,
+              newPassword:pin.value
+            })
+          });
+
+          const data=await response.json();
+
+          if(!response.ok||!data.success)
+            throw new Error(data.error||'PIN reset failed');
+
+          pin.value='';
+          again.value='';
+          dialog.close();
+          alert('Cashier PIN reset successfully.');
+          location.reload();
+
+        }catch(error){
+          msg.textContent=error.message;
+          save.disabled=false;
+          cancel.disabled=false;
+        }
+      };
+
+      dialog.showModal();
+    })
+  ]);}
 else if(k==='settlements'){const rec=await api('reconciliation');if(run!==seq)return;const map=new Map(rec.shifts.map(x=>[x.shift_id,x]));$('hint').textContent=rec.warning;table(p,d.settlements,[['Submitted','submitted_at'],['Cashier',r=>map.get(r.shift_id)?.cashier||r.shift_id],['Outlet',r=>map.get(r.shift_id)?.outlet_code||'—'],['Expected',r=>money(map.get(r.shift_id)?.expected_cents)],['Counted',r=>money(r.counted_cents)],['Variance',r=>money(map.get(r.shift_id)?.variance_cents)],['Status','status'],['Rejection reason','rejection_reason']],r=>r.status==='pending'?[button('Approve',()=>mutate(k,'PATCH',{settlementId:r.settlement_id,status:'approved'})),button('Reject',()=>{const reason=prompt('Reason for rejection:');if(reason?.trim())return mutate(k,'PATCH',{settlementId:r.settlement_id,status:'rejected',reason:reason.trim()})})]:[]);}
 else if(k==='late-sales'){
   $('hint').textContent=d.pendingCount

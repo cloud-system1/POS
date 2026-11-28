@@ -178,6 +178,89 @@ function catalogueStatus(message) {
   if (!el) { el=document.createElement("p"); el.id="catalogue-status"; $("device-status").after(el); }
   el.textContent=message;
 }
+function renderFastMoving(data) {
+  const container = document.getElementById("products");
+  if (!container) return;
+
+  let panel = document.getElementById("fast-moving-panel");
+
+  if (!panel) {
+    panel = document.createElement("section");
+    panel.id = "fast-moving-panel";
+    panel.style.cssText =
+      "background:#0f172a;border:1px solid #334155;" +
+      "border-radius:10px;padding:12px;margin:10px 0;";
+    container.before(panel);
+  }
+
+  panel.replaceChildren();
+
+  const heading = document.createElement("div");
+  heading.textContent = "TOP 3 FAST-MOVING ITEMS";
+  heading.style.cssText =
+    "font-size:13px;font-weight:800;color:#93c5fd;" +
+    "letter-spacing:1px;margin-bottom:8px;";
+  panel.appendChild(heading);
+
+  const grid = document.createElement("div");
+  grid.style.cssText =
+    "display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;";
+
+  const ranked = Array.isArray(data.topProducts)
+    ? data.topProducts.slice(0,3) : [];
+
+  let count = 0;
+
+  for (const item of ranked) {
+    const product = products.find(p => p.id === item.product_id);
+    if (!product) continue;
+
+    count++;
+
+    const button = document.createElement("button");
+    button.type = "button";
+    button.style.cssText =
+      "background:#1e3a5f;color:#fff;border:1px solid #3b82f6;" +
+      "border-radius:8px;padding:10px;text-align:left;" +
+      "cursor:pointer;min-width:0;overflow-wrap:anywhere;";
+
+    const rank = document.createElement("small");
+    rank.textContent = "TOP " + count;
+    rank.style.cssText =
+      "display:block;color:#93c5fd;font-weight:bold;";
+
+    const name = document.createElement("strong");
+    name.textContent = productName(product);
+    name.style.cssText =
+      "display:block;margin:5px 0;font-size:14px;";
+
+    const price = document.createElement("span");
+    price.textContent = "Rs. " + money(product.price) + "  +";
+    price.style.cssText =
+      "display:block;font-size:13px;font-weight:bold;";
+
+    button.append(rank,name,price);
+
+    button.addEventListener("click", () => {
+      const current = products.find(p => p.id === item.product_id);
+      if (current && addProduct(current,1)) clearSearch();
+    });
+
+    grid.appendChild(button);
+  }
+
+  if (count) {
+    panel.appendChild(grid);
+  } else {
+    const message = document.createElement("div");
+    message.textContent = data.topProducts === null
+      ? "Rankings temporarily unavailable."
+      : "Popular items will appear as sales are recorded.";
+    message.style.cssText = "color:#cbd5e1;font-size:12px;";
+    panel.appendChild(message);
+  }
+}
+
 function applyCatalogue(data) {
   if (!Array.isArray(data.categories) || !Array.isArray(data.products) || !data.categories.length || !data.products.length) throw Error("Empty or invalid central catalogue");
   const cats=new Map(data.categories.map(c=>[c.category_id,c.name]));
@@ -210,6 +293,7 @@ function applyCatalogue(data) {
     catalogueFingerprint=fingerprint;
   }
   catalogueReady=true;
+  renderFastMoving(data);
 }
 async function refreshCatalogue() {
   if(catalogueRunning || saving || cart.size) return;
@@ -224,11 +308,17 @@ async function refreshCatalogue() {
     if(!catalogueReady && cached?.deviceId===device.deviceId && (!shift?.outletId || cached.outletId===shift.outletId)) applyCatalogue(cached);
     if(!navigator.onLine) {catalogueStatus(catalogueReady?"Catalogue: offline saved copy":"Catalogue: initial online synchronization required");return;}
     const response=await fetch("/api/cashier/catalogue",{headers:{Authorization:"Bearer "+device.token},cache:"no-store",signal:AbortSignal.timeout(10000)});
-    if(response.status===401||response.status===403) {catalogueReady=false; await setSetting(key,null); catalogueStatus("Catalogue: terminal authorization required");return;}
+    if(response.status===401||response.status===403) {catalogueReady=false; document.getElementById("fast-moving-panel")?.remove(); await setSetting(key,null); catalogueStatus("Catalogue: terminal authorization required");return;}
     if(!response.ok) throw Error("Catalogue request failed");
     const data=await response.json();
     if(!data.success||data.deviceId!==device.deviceId) throw Error("Invalid catalogue response");
     if(cart.size||saving) return;
+    if (data.topProducts === null &&
+        cached?.deviceId === data.deviceId &&
+        cached?.outletId === data.outletId &&
+        Array.isArray(cached.topProducts)) {
+      data.topProducts = cached.topProducts;
+    }
     applyCatalogue(data);
     await setSetting(key,data);
     catalogueStatus("Catalogue synchronized: "+new Date().toLocaleTimeString());

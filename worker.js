@@ -64,6 +64,32 @@ async function hashPassword(
   ).join("");
 }
 
+function pinAudit(event,userId,actorId=null){
+  console.log(JSON.stringify({
+    category:"cashier-security",
+    event,
+    userId,
+    actorId,
+    timestamp:new Date().toISOString()
+  }));
+}
+
+async function hashCashierPIN(pin, salt, env) {
+  if (!validCashierPIN(pin)) {
+    throw new Error("Invalid PIN");
+  }
+
+  if (!env.CASHIER_PIN_PEPPER ||
+      !/^[a-f0-9]{64}$/i.test(env.CASHIER_PIN_PEPPER)) {
+    throw new Error("PIN security configuration unavailable");
+  }
+
+  return "pin:v1:" + await hashPassword(
+    env.CASHIER_PIN_PEPPER + ":" + pin,
+    salt
+  );
+}
+
 function secureEqual(a, b) {
   if (
     typeof a !== "string" ||
@@ -83,6 +109,11 @@ function secureEqual(a, b) {
 
 function validUsername(username) {
   return /^[a-zA-Z0-9_.-]{3,40}$/.test(username);
+}
+
+function validCashierPIN(pin) {
+  return typeof pin === "string" &&
+         /^[0-9]{4}$/.test(pin);
 }
 
 function validPassword(password) {
@@ -663,7 +694,7 @@ async function loginUser(request, env) {
 
   if (
     !validUsername(username) ||
-    !validPassword(password)
+    (!validPassword(password) && !validCashierPIN(password))
   ) {
     return json({
       error: "Invalid username or password"
@@ -693,11 +724,45 @@ async function loginUser(request, env) {
       }, 429);
     }
 
-    const passwordHash = await hashPassword(
-      password,
-      user.password_salt,
-      user.password_iterations
-    );
+    if (user.role !== "cashier" &&
+        !validPassword(password)) {
+      return json({
+        error: "Invalid username or password"
+      }, 401);
+    }
+
+    const pinAccount = user.role === "cashier" &&
+      user.password_hash.startsWith("pin:v1:");
+
+    if(pinAccount){
+      const device=await authenticateDevice(request,env);
+
+      if(!device){
+        return json({
+          error:"PIN login requires a registered POS terminal."
+        },403);
+      }
+
+      const scope=await env.DB.prepare(
+        "SELECT DISTINCT o.outlet_id FROM outlet_terminals t JOIN outlets o ON o.outlet_id=t.outlet_id JOIN outlet_users u ON u.outlet_id=o.outlet_id WHERE t.device_id=? AND u.user_id=? AND t.is_active=1 AND o.is_active=1 AND u.is_active=1"
+      ).bind(device.device_id,user.user_id).all();
+
+      if(scope.results.length!==1){
+        return json({
+          error:"This terminal is not authorized for your cashier account."
+        },403);
+      }
+    }
+
+    const passwordHash = pinAccount
+      ? (validCashierPIN(password)
+          ? await hashCashierPIN(password, user.password_salt, env)
+          : "")
+      : await hashPassword(
+          password,
+          user.password_salt,
+          user.password_iterations
+        );
 
     if (!secureEqual(
       passwordHash,
@@ -705,36 +770,47 @@ async function loginUser(request, env) {
     )) {
       const now = new Date().toISOString();
 
-      await env.DB.prepare(`
+      const failed = await env.DB.prepare(`
         UPDATE users
         SET failed_attempts =
           CASE
-            WHEN locked_until IS NOT NULL
-              AND locked_until <= ?
-            THEN 1
+            WHEN locked_until IS NOT NULL THEN 1
             ELSE failed_attempts + 1
           END,
           locked_until =
           CASE
-            WHEN locked_until > ?
-            THEN locked_until
-            WHEN locked_until IS NOT NULL
-              AND locked_until <= ?
-            THEN NULL
-            WHEN failed_attempts + 1 >= 5
-            THEN ?
+            WHEN locked_until IS NOT NULL THEN NULL
+            WHEN failed_attempts + 1 >= 5 THEN ?
             ELSE NULL
           END
         WHERE user_id = ?
+          AND is_active = 1
+          AND password_hash = ?
+          AND password_salt = ?
+          AND (locked_until IS NULL OR locked_until <= ?)
+        RETURNING failed_attempts, locked_until
       `).bind(
-        now,
-        now,
-        now,
         new Date(
-          Date.now() + 15 * 60 * 1000
+          Date.now() + (user.role === "cashier" ? 120 : 15) * 60 * 1000
         ).toISOString(),
-        user.user_id
-      ).run();
+        user.user_id,
+        user.password_hash,
+        user.password_salt,
+        now
+      ).first();
+
+      if(failed && user.role==="cashier"){
+        pinAudit(
+          failed.locked_until?"ACCOUNT_LOCKED":"LOGIN_FAILED",
+          user.user_id
+        );
+      }
+
+      if(failed?.locked_until){
+        return json({
+          error:"Account temporarily locked. Contact your administrator."
+        },429);
+      };
 
       return json({
         error: "Invalid username or password"
@@ -761,6 +837,8 @@ async function loginUser(request, env) {
         FROM users
         WHERE user_id = ?
           AND is_active = 1
+          AND password_hash = ?
+          AND password_salt = ?
           AND (
             locked_until IS NULL
             OR locked_until <= ?
@@ -770,6 +848,8 @@ async function loginUser(request, env) {
         tokenHash,
         expiresAt,
         user.user_id,
+        user.password_hash,
+        user.password_salt,
         new Date().toISOString()
       ),
 
@@ -1018,7 +1098,7 @@ async function createCashier(request, env) {
 
   if (
     !validUsername(username) ||
-    !validPassword(password) ||
+    !validCashierPIN(password) ||
     !fullName ||
     fullName.length > 100 ||
     !/^[A-Z0-9-]{3,20}$/.test(outletCode)
@@ -1059,10 +1139,7 @@ async function createCashier(request, env) {
     const userId = crypto.randomUUID();
     const salt = randomSalt();
 
-    const passwordHash = await hashPassword(
-      password,
-      salt
-    );
+    const passwordHash = await hashCashierPIN(password, salt, env);
 
     // Both inserts run in one D1 batch.
     const results = await env.DB.batch([
@@ -1172,10 +1249,10 @@ async function resetCashierPassword(request, env) {
 
   if (
     !validUsername(username) ||
-    !validPassword(newPassword)
+    !validCashierPIN(newPassword)
   ) {
     return json({
-      error: "Invalid cashier username or password (12–128 characters required)"
+      error: "Invalid cashier username or PIN. Exactly four digits required."
     }, 400);
   }
 
@@ -1193,10 +1270,7 @@ async function resetCashierPassword(request, env) {
     }
 
     const salt = randomSalt();
-    const passwordHash = await hashPassword(
-      newPassword,
-      salt
-    );
+    const passwordHash = await hashCashierPIN(newPassword, salt, env);
 
     // Update password and revoke existing cashier sessions.
     const results = await env.DB.batch([
@@ -1228,8 +1302,8 @@ async function resetCashierPassword(request, env) {
       }, 503);
     }
 
-    return json({
-      success: true,
+    pinAudit("PIN_RESET",cashier.user_id,admin.user.user_id);
+    return json({success: true,
       message: "Cashier password reset successfully",
       username
     });
@@ -1775,10 +1849,24 @@ async function adminOperations(request, env, kind) {
     }
     if(kind==="cashiers") {
       if(method==="GET") {
-        const rows=await env.DB.prepare(`SELECT u.user_id,u.username,u.full_name,u.is_active,o.outlet_id,o.outlet_name,ou.is_active AS assignment_active FROM users u LEFT JOIN outlet_users ou ON ou.user_id=u.user_id LEFT JOIN outlets o ON o.outlet_id=ou.outlet_id WHERE u.role='cashier' ORDER BY u.username,o.outlet_name`).all();
+        const rows=await env.DB.prepare(`SELECT u.user_id,u.username,u.full_name,u.is_active,u.failed_attempts,u.locked_until,CASE WHEN u.password_hash LIKE 'pin:v1:%' THEN 'PIN' ELSE 'Password' END AS credential_type,o.outlet_id,o.outlet_name,ou.is_active AS assignment_active FROM users u LEFT JOIN outlet_users ou ON ou.user_id=u.user_id LEFT JOIN outlets o ON o.outlet_id=ou.outlet_id WHERE u.role='cashier' ORDER BY u.username,o.outlet_name`).all();
         return json({success:true,cashiers:rows.results});
       }
       if(method==="PATCH") {
+        if(b.action==="unlock") {
+          if(!id(b.userId))return json({error:"Invalid cashier"},400);
+
+          const result=await env.DB.prepare(
+            "UPDATE users SET failed_attempts=0,locked_until=NULL WHERE user_id=? AND role='cashier'"
+          ).bind(b.userId).run();
+
+          if(!result.meta.changes)
+            return json({error:"Cashier not found"},404);
+
+          pinAudit("ACCOUNT_UNLOCKED",b.userId,auth.user.user_id);
+          return json({success:true,message:"Cashier account unlocked"});
+        }
+
         if(!id(b.userId)||!active(b.isActive))return json({error:"Invalid cashier status"},400);
         const r=await env.DB.prepare(`UPDATE users SET is_active=? WHERE user_id=? AND role='cashier'`).bind(b.isActive,b.userId).run();
         return r.meta.changes?json({success:true}):json({error:"Cashier not found"},404);
@@ -2351,7 +2439,41 @@ export default {
         env.DB.prepare(`SELECT category_id,name FROM pos_categories ORDER BY created_at,category_id`),
         env.DB.prepare(`SELECT p.product_id,p.name,p.category_id,p.is_active,COALESCE(op.price_cents,p.price_cents) AS price_cents FROM pos_products p LEFT JOIN pos_outlet_prices op ON op.product_id=p.product_id AND op.outlet_id=? ORDER BY p.created_at,p.product_id`).bind(outletId)
       ]);
-      return json({success:true,deviceId:device.device_id,outletId,categories:categories.results,products:products.results});
+      let topProducts = null;
+      try {
+        const ranking = await env.DB.prepare(`
+          SELECT p.product_id,
+                 SUM(json_extract(i.value,'$.qty')) AS quantity
+          FROM sales s
+          CROSS JOIN json_each(
+            CASE WHEN json_valid(s.payload_json)
+                 THEN s.payload_json ELSE '{}' END,
+            '$.items'
+          ) i
+          JOIN pos_products p
+            ON p.product_id=json_extract(i.value,'$.id')
+          WHERE s.outlet_id=?
+            AND datetime(s.created_at)>=datetime('now','-7 days')
+            AND datetime(s.created_at)<=datetime('now')
+            AND p.is_active=1
+            AND json_type(i.value,'$.qty')='integer'
+            AND json_extract(i.value,'$.qty') BETWEEN 1 AND 999
+          GROUP BY p.product_id
+          ORDER BY quantity DESC,p.product_id ASC
+          LIMIT 3
+        `).bind(outletId).all();
+        topProducts = ranking.results || [];
+      } catch (error) {
+        console.error("Top products unavailable", error);
+      }
+      return json({
+        success:true,
+        deviceId:device.device_id,
+        outletId,
+        categories:categories.results,
+        products:products.results,
+        topProducts
+      });
     }
 
     if (url.pathname === "/api/cashier/settlement-corrections") return correctCashierSettlement(request,env);

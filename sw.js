@@ -1,5 +1,5 @@
 
-const CACHE = "veg-pos-offline-recovery-v10";
+const CACHE = "veg-pos-offline-recovery-v12";
 
 const ASSETS = [
   "./",

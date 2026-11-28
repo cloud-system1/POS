@@ -787,28 +787,28 @@
             </div>
 
             <div class="field">
-              <label for="password">Temporary Password</label>
+              <label for="password">Cashier PIN</label>
               <input
                 id="password"
                 type="password"
-                minlength="12"
-                maxlength="128"
+                minlength="4"
+                maxlength="4" inputmode="numeric" pattern="[0-9]{4}"
                 autocomplete="new-password"
-                placeholder="Minimum 12 characters"
+                placeholder="Enter 4-digit PIN"
                 required>
             </div>
 
             <div class="field">
               <label for="confirmPassword">
-                Confirm Password
+                Confirm PIN
               </label>
               <input
                 id="confirmPassword"
                 type="password"
-                minlength="12"
-                maxlength="128"
+                minlength="4"
+                maxlength="4" inputmode="numeric" pattern="[0-9]{4}"
                 autocomplete="new-password"
-                placeholder="Re-enter password"
+                placeholder="Re-enter PIN"
                 required>
             </div>
 
@@ -948,18 +948,17 @@
 
         if (password !== confirmPassword) {
           showMessage(
-            "Passwords do not match.",
+            "PINs do not match.",
             "error"
           );
           return;
         }
 
         if (
-          password.length < 12 ||
-          password.length > 128
+          !/^[0-9]{4}$/.test(password)
         ) {
           showMessage(
-            "Password must contain 12 to 128 characters.",
+            "PIN must contain exactly 4 digits.",
             "error"
           );
           return;
