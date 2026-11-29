@@ -605,7 +605,7 @@
   }
 
   // SHIFT SETTLEMENT THERMAL PRINTING
-  function printShiftSettlement(details, denominations, result, shift, device) {
+  function printShiftSettlement(details, denominations, result, shift, device, movements) {
     const root = document.getElementById("pos-print-root");
 
     if (!root) throw new Error("Print area unavailable");
@@ -675,6 +675,29 @@
     row("Cash Sales", money(sales));
     row("Cash In", money(cashIn));
     row("Cash Out", money(cashOut));
+
+    function movementSection(type, heading, total) {
+      line();
+      text(heading, true);
+
+      const entries = movements.filter(m => m.type === type);
+
+      if (!entries.length) {
+        text("No transactions");
+      }
+
+      entries.forEach((m, i) => {
+        text((i + 1) + ". " + (m.reason || "No description"), true);
+        row("Amount", money(m.amount_cents));
+        if (m.created_at) text("Date: " + m.created_at);
+        line();
+      });
+
+      row("Total", money(total), true);
+    }
+
+    movementSection("cash_in", "CASH IN DETAILS", cashIn);
+    movementSection("cash_out", "CASH OUT / EXPENSE DETAILS", cashOut);
 
     line();
 
@@ -767,6 +790,35 @@
     $("shift-close").disabled = true;
 
     try {
+      const movementResponse = await fetch("/api/cashier/cash-movements", {
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: {
+          Authorization: "Bearer " + device.token
+        }
+      });
+
+      const movementData = await movementResponse.json();
+
+      if (!movementResponse.ok || !Array.isArray(movementData.movements)) {
+        throw new Error("Unable to retrieve cash movements. Please retry.");
+      }
+
+      const movements = movementData.movements.filter(
+        m => m.shift_id === shift.shiftId
+      );
+
+      const sumMovements = type => movements
+        .filter(m => m.type === type)
+        .reduce((sum, m) => sum + m.amount_cents, 0);
+
+      if (
+        sumMovements("cash_in") !== details.cash_in_cents ||
+        sumMovements("cash_out") !== details.cash_out_cents
+      ) {
+        throw new Error("Cash movements changed. Refresh and retry settlement.");
+      }
+
       const response = await fetch("/api/cashier/shifts/close", {
         method: "POST",
         credentials: "same-origin",
@@ -792,7 +844,7 @@
       msg(`Shift closed; settlement ${result.settlementId} awaits administrator approval.`);
 
       try {
-        printShiftSettlement(details, denominations, result, shift, device);
+        printShiftSettlement(details, denominations, result, shift, device, movements);
       } catch (printError) {
         console.error("Settlement printing failed:", printError);
         msg("Shift closed successfully, but settlement printing failed.");
