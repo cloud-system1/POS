@@ -1294,7 +1294,7 @@ document.addEventListener("keydown", event => {
     return;
   }
 
-  if (key === "F8") {
+  if (key === "F1") {
     event.preventDefault();
     if (event.repeat || saving) return;
     if (document.activeElement !== $("cash")) {

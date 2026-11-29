@@ -604,6 +604,125 @@
     });
   }
 
+  // SHIFT SETTLEMENT THERMAL PRINTING
+  function printShiftSettlement(details, denominations, result, shift, device) {
+    const root = document.getElementById("pos-print-root");
+
+    if (!root) throw new Error("Print area unavailable");
+
+    const opening = details.opening_cents;
+    const sales = details.cash_sales_cents;
+    const cashIn = details.cash_in_cents;
+    const cashOut = details.cash_out_cents;
+    const expected = opening + sales + cashIn - cashOut;
+    const counted = result.countedCents;
+    const variance = counted - expected;
+
+    const report = document.createElement("div");
+
+    report.style.cssText =
+      "font:12px Arial,sans-serif;color:#000;background:#fff;";
+
+    function line() {
+      const hr = document.createElement("hr");
+      hr.style.cssText = "border:0;border-top:1px dashed #000;margin:7px 0;";
+      report.append(hr);
+    }
+
+    function text(value, bold = false, center = false) {
+      const p = document.createElement("div");
+      p.textContent = value;
+      p.style.cssText =
+        "margin:3px 0;" +
+        (bold ? "font-weight:bold;" : "") +
+        (center ? "text-align:center;" : "");
+      report.append(p);
+    }
+
+    function row(label, value, bold = false) {
+      const div = document.createElement("div");
+      div.style.cssText =
+        "display:flex;justify-content:space-between;gap:8px;padding:3px 0;" +
+        (bold ? "font-weight:bold;" : "");
+
+      const left = document.createElement("span");
+      const right = document.createElement("span");
+
+      left.textContent = label;
+      right.textContent = value;
+      right.style.whiteSpace = "nowrap";
+
+      div.append(left, right);
+      report.append(div);
+    }
+
+    text("PREMIUM POS", true, true);
+    text("SHIFT CLOSING REPORT", true, true);
+    line();
+
+    text("Date: " + new Date().toLocaleString("en-LK"));
+    text("Shift: " + shift.shiftId);
+    text("Settlement: " + result.settlementId);
+
+    if (device.deviceId) text("Terminal: " + device.deviceId);
+    if (details.outlet_name) text("Outlet: " + details.outlet_name);
+    if (details.cashier_name) text("Cashier: " + details.cashier_name);
+
+    line();
+    text("CASH SUMMARY", true);
+
+    row("Opening Float", money(opening));
+    row("Cash Sales", money(sales));
+    row("Cash In", money(cashIn));
+    row("Cash Out", money(cashOut));
+
+    line();
+
+    row("Expected Cash", money(expected), true);
+    row("Counted Cash", money(counted), true);
+    row("Variance", money(variance), true);
+
+    text(
+      variance === 0 ? "BALANCED" :
+      variance < 0 ? "CASH SHORTAGE" : "CASH SURPLUS",
+      true, true
+    );
+
+    line();
+    text("DENOMINATION SUMMARY", true);
+
+    denominations.filter(d => d.count > 0).forEach(d => {
+      row(
+        money(d.valueCents) + " x " + d.count,
+        money(d.valueCents * d.count)
+      );
+    });
+
+    line();
+    row("TOTAL CASH", money(counted), true);
+    line();
+
+    text("SHIFT CLOSED", true, true);
+    text("PENDING ADMIN APPROVAL", true, true);
+
+    line();
+    text("Cashier Signature:");
+    text("____________________________");
+    text("Supervisor Signature:");
+    text("____________________________");
+
+    line();
+    text("Powered by GTG Sollutions", false, true);
+
+    root.replaceChildren(report);
+
+    try {
+      window.print();
+    } finally {
+      root.replaceChildren();
+    }
+  }
+
   // CLOSE AND SETTLE SHIFT
 
   $("shift-close").addEventListener("click", async () => {
@@ -671,6 +790,13 @@
       await setSetting("offlineCashierAuthorizationV1", null);
 
       msg(`Shift closed; settlement ${result.settlementId} awaits administrator approval.`);
+
+      try {
+        printShiftSettlement(details, denominations, result, shift, device);
+      } catch (printError) {
+        console.error("Settlement printing failed:", printError);
+        msg("Shift closed successfully, but settlement printing failed.");
+      }
 
       await refresh();
 

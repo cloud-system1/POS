@@ -800,7 +800,7 @@
 
                 <div class="keyboard-help">
                   Right Shift Search | ↑ ↓ Select |
-                  Enter Add | . Quantity | F8 Cash / Complete | Esc Clear
+                  Enter Add | . Quantity | F1 Cash / Complete | Esc Clear
                 </div>
 
                 <div
@@ -843,7 +843,7 @@
               </p>
 
               <button id="checkout" class="primary">
-                Complete Sale — F8
+                Complete Sale — F1
               </button>
 
               <p id="message" role="status"></p>
@@ -1426,7 +1426,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // without blocking normal input typing.
     event.stopImmediatePropagation();
 
-    if (["F4", "F8"].includes(event.key)) {
+    if (["F4", "F1"].includes(event.key)) {
       event.preventDefault();
     }
   }, true);
