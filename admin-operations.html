@@ -2,6 +2,29 @@
 <p id="late-warning" role="status"
 style="padding:14px;border-radius:8px;background:#78350f;color:white"
 hidden></p><section id="tools"></section><section><h2 id="heading"></h2><button id="refresh">Refresh</button><p id="hint"></p><div id="results" class="scroll"></div></section></div><p><a href="/admin-operations-legacy.html">Advanced management (legacy JSON tools)</a></p><footer>Powered by GTG Solution</footer></main><script>
+  function formatSLTime(value = new Date()) {
+    if (!value) return "-";
+
+    if (typeof value === "string" &&
+        /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(value)) {
+      value = value.replace(" ", "T") + "Z";
+    }
+
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "-";
+
+    return date.toLocaleString("en-GB", {
+      timeZone: "Asia/Colombo",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: true
+    });
+  }
+
 const $=id=>document.getElementById(id), el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n}, money=n=>n==null?'—':'Rs. '+(Number(n)/100).toLocaleString('en-LK',{minimumFractionDigits:2,maximumFractionDigits:2});
 async function api(k,method='GET',body){const r=await fetch(k.startsWith('/')?k:'/api/admin/operations/'+k,{method,credentials:'same-origin',cache:'no-store',headers:body?{'Content-Type':'application/json'}:{},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok||!d.success)throw Error(d.error||'Request failed');return d;}
 const modules={terminals:'Terminals',cashiers:'Cashiers',settlements:'Settlements','late-sales':'Delayed sales',reconciliation:'EOD reconciliation','cash-movements':'Cash movements',shifts:'Shifts',reports:'Sales reports',categories:'Categories',products:'Products',prices:'Outlet prices'};let current='terminals',seq=0;
@@ -33,7 +56,7 @@ if(k==='terminals'){const [dv,ov]=await Promise.all([api('devices'),api('/api/ad
 else if(k==='cashiers'){const ov=await api('/api/admin/outlets');if(run!==seq)return;tools.hidden=false;const users=[...new Map(d.cashiers.map(x=>[x.user_id,x])).values()];const u=field(tools,'Cashier',select(users.filter(x=>Number(x.is_active)===1),'user_id',x=>x.username)),o=field(tools,'Outlet',select(ov.outlets.filter(x=>Number(x.is_active)===1),'outlet_id',x=>x.outlet_name));tools.append(button('Assign cashier',()=>mutate('assignments','POST',{userId:u.value,outletId:o.value})));table(p,d.cashiers,[['Name','full_name'],['Username','username'],['Outlet','outlet_name'],['Account',status],
    ['Login type','credential_type'],
    ['Failed attempts',r=>Date.parse(r.locked_until)<=Date.now()?0:Number(r.failed_attempts||0)],
-   ['Login status',r=>Date.parse(r.locked_until)>Date.now()?'Locked until '+new Date(r.locked_until).toLocaleString():'Available'],
+   ['Login status',r=>Date.parse(r.locked_until)>Date.now()?'Locked until '+formatSLTime(r.locked_until):'Available'],
    ['Assignment',r=>Number(r.assignment_active)?'Active':'Inactive']],r=>[
     button(Number(r.is_active)?'Disable account':'Enable account',
       ()=>mutate(k,'PATCH',{userId:r.user_id,isActive:Number(r.is_active)?0:1})),
@@ -124,7 +147,7 @@ else if(k==='cashiers'){const ov=await api('/api/admin/outlets');if(run!==seq)re
       dialog.showModal();
     })
   ]);}
-else if(k==='settlements'){const rec=await api('reconciliation');if(run!==seq)return;const map=new Map(rec.shifts.map(x=>[x.shift_id,x]));$('hint').textContent=rec.warning;table(p,d.settlements,[['Submitted','submitted_at'],['Cashier',r=>map.get(r.shift_id)?.cashier||r.shift_id],['Outlet',r=>map.get(r.shift_id)?.outlet_code||'—'],['Expected',r=>money(map.get(r.shift_id)?.expected_cents)],['Counted',r=>money(r.counted_cents)],['Variance',r=>money(map.get(r.shift_id)?.variance_cents)],['Status','status'],['Rejection reason','rejection_reason']],r=>r.status==='pending'?[button('Approve',()=>mutate(k,'PATCH',{settlementId:r.settlement_id,status:'approved'})),button('Reject',()=>{const reason=prompt('Reason for rejection:');if(reason?.trim())return mutate(k,'PATCH',{settlementId:r.settlement_id,status:'rejected',reason:reason.trim()})})]:[]);}
+else if(k==='settlements'){const rec=await api('reconciliation');if(run!==seq)return;const map=new Map(rec.shifts.map(x=>[x.shift_id,x]));$('hint').textContent=rec.warning;table(p,d.settlements,[['Submitted',r=>formatSLTime(r.submitted_at)],['Cashier',r=>map.get(r.shift_id)?.cashier||r.shift_id],['Outlet',r=>map.get(r.shift_id)?.outlet_code||'—'],['Expected',r=>money(map.get(r.shift_id)?.expected_cents)],['Counted',r=>money(r.counted_cents)],['Variance',r=>money(map.get(r.shift_id)?.variance_cents)],['Status','status'],['Rejection reason','rejection_reason']],r=>r.status==='pending'?[button('Approve',()=>mutate(k,'PATCH',{settlementId:r.settlement_id,status:'approved'})),button('Reject',()=>{const reason=prompt('Reason for rejection:');if(reason?.trim())return mutate(k,'PATCH',{settlementId:r.settlement_id,status:'rejected',reason:reason.trim()})})]:[]);}
 else if(k==='late-sales'){
   $('hint').textContent=d.pendingCount
     ? 'ATTENTION: '+d.pendingCount+' unresolved delayed sale(s), totaling '+money(d.pendingCents)
@@ -132,7 +155,7 @@ else if(k==='late-sales'){
 
   table(p,d.lateSales,[
     ['Sale ID','sale_id'],
-    ['Date','created_at'],
+    ['Date',r=>formatSLTime(r.created_at)],
     ['Outlet','outlet_code'],
     ['Terminal','device_id'],
     ['Shift','shift_id'],
@@ -140,7 +163,7 @@ else if(k==='late-sales'){
     ['Settlement','settlement_status'],
     ['Status','status'],
     ['Reviewed by','reviewer'],
-    ['Reviewed at','reviewed_at'],
+    ['Reviewed at',r=>formatSLTime(r.reviewed_at)],
     ['Review reason','review_reason']
   ],r=>{
     const actions=[
@@ -197,9 +220,9 @@ else if(k==='late-sales'){
     return actions;
   });
 }
-else if(k==='reconciliation'){ $('hint').textContent=d.warning;table(p,d.shifts,[['Opened','opened_at'],['Outlet','outlet_code'],['Cashier','cashier'],['Opening',r=>money(r.opening_cents)],['Cash sales',r=>money(r.cash_sales_cents)],['Cash in',r=>money(r.cash_in_cents)],['Cash out',r=>money(r.cash_out_cents)],['Expected',r=>money(r.expected_cents)],['Counted',r=>money(r.counted_cents)],['Variance',r=>money(r.variance_cents)],['Status','settlement_status']]);}
-else if(k==='cash-movements')table(p,d.movements,[['Date','created_at'],['Type','type'],['Amount',r=>money(r.amount_cents)],['Reason','reason'],['Shift','shift_id']]);
-else if(k==='shifts')table(p,d.shifts,[['Opened','opened_at'],['Cashier','username'],['Outlet','outlet_name'],['Device','device_id'],['Opening',r=>money(r.opening_cents)],['Counted',r=>money(r.counted_cents)],['Status','status']]);
+else if(k==='reconciliation'){ $('hint').textContent=d.warning;table(p,d.shifts,[['Opened',r=>formatSLTime(r.opened_at)],['Outlet','outlet_code'],['Cashier','cashier'],['Opening',r=>money(r.opening_cents)],['Cash sales',r=>money(r.cash_sales_cents)],['Cash in',r=>money(r.cash_in_cents)],['Cash out',r=>money(r.cash_out_cents)],['Expected',r=>money(r.expected_cents)],['Counted',r=>money(r.counted_cents)],['Variance',r=>money(r.variance_cents)],['Status','settlement_status']]);}
+else if(k==='cash-movements')table(p,d.movements,[['Date',r=>formatSLTime(r.created_at)],['Type','type'],['Amount',r=>money(r.amount_cents)],['Reason','reason'],['Shift','shift_id']]);
+else if(k==='shifts')table(p,d.shifts,[['Opened',r=>formatSLTime(r.opened_at)],['Cashier','username'],['Outlet','outlet_name'],['Device','device_id'],['Opening',r=>money(r.opening_cents)],['Counted',r=>money(r.counted_cents)],['Status','status']]);
 else if(k==='reports'){ $('hint').textContent='All-time synchronized sales; not a date-filtered report.';table(p,d.outlets,[['Outlet','outlet_name'],['Sales','sales'],['Revenue',r=>money(r.revenue_cents)]]);table(p,d.cashiers,[['Cashier','username'],['Shifts','shifts']]);}
 else if(k==='categories'){tools.hidden=false;const name=field(tools,'Category name',input());tools.append(button('Add category',()=>mutate(k,'POST',{name:name.value})));table(p,d.categories,[['Category code','category_id'],['Category name','name']],r=>[button('Edit',async()=>{const n=prompt('Category name',r.name);if(n!==null)await mutate(k,'PATCH',{categoryId:r.category_id,name:n})})]);}
 else if(k==='products'){const c=await api('categories');if(run!==seq)return;tools.hidden=false;let editing=null;const name=field(tools,'Product name',input()),cat=field(tools,'Category',select(c.categories,'category_id',r=>r.name)),price=field(tools,'Selling price (Rs.)',input());price.type='number';price.min='0';price.step='0.01';const active=field(tools,'Status',select([{id:'1',name:'Active'},{id:'0',name:'Inactive'}],'id',r=>r.name));active.value='1';const save=button('Add product',()=>{if(!cat.value||!name.value.trim())throw Error('Enter name and category');const b={name:name.value,categoryId:cat.value,priceCents:rupees(price.value)};return editing?mutate(k,'PATCH',{...b,productId:editing,isActive:Number(active.value)}):mutate(k,'POST',b)});tools.append(save,button('Cancel edit',()=>load()));$('hint').textContent='Changes are saved centrally. Registered cashier terminals refresh the catalogue when the cart is empty, approximately every 30 seconds.';table(p,d.products,[['Product code','product_id'],['Product','name'],['Category','category_name'],['Selling price',r=>money(r.price_cents)],['Status',status]],r=>[button('Edit',()=>{editing=r.product_id;name.value=r.name;cat.value=r.category_id;price.value=(r.price_cents/100).toFixed(2);active.value=String(r.is_active);save.textContent='Save changes';tools.scrollIntoView({block:'start'});name.focus()})]);}

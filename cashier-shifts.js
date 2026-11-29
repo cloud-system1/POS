@@ -170,6 +170,29 @@
   }
 
 
+  function formatSLTime(value = new Date()) {
+    if (!value) return "-";
+
+    if (typeof value === "string" &&
+        /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(value)) {
+      value = value.replace(" ", "T") + "Z";
+    }
+
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return "-";
+
+    return date.toLocaleString("en-GB", {
+      timeZone: "Asia/Colombo",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: true
+    });
+  }
+
   // CASH IN / OUT AND EXPENSES
 
   $("shift-movements").onclick = async () => {
@@ -277,7 +300,7 @@
           const row = document.createElement("p");
 
           row.textContent =
-            `${m.type === "cash_out" ? "−" : "+"} Rs. ${(m.amount_cents / 100).toFixed(2)} | ${m.reason} | ${m.created_at}`;
+            `${m.type === "cash_out" ? "−" : "+"} Rs. ${(m.amount_cents / 100).toFixed(2)} | ${m.reason} | ${formatSLTime(m.created_at)}`;
 
           list.append(row);
         }
@@ -660,7 +683,7 @@
     text("SHIFT CLOSING REPORT", true, true);
     line();
 
-    text("Date: " + new Date().toLocaleString("en-LK"));
+    text("Closed: " + (result.closedAt ? formatSLTime(result.closedAt) : "Unavailable"));
     text("Shift: " + shift.shiftId);
     text("Settlement: " + result.settlementId);
 
@@ -689,7 +712,7 @@
       entries.forEach((m, i) => {
         text((i + 1) + ". " + (m.reason || "No description"), true);
         row("Amount", money(m.amount_cents));
-        if (m.created_at) text("Date: " + m.created_at);
+        if (m.created_at) text("Date: " + formatSLTime(m.created_at));
         line();
       });
 
@@ -916,7 +939,7 @@
 
         b.textContent =
           row.outlet_code + " | " +
-          row.submitted_at + " | " +
+          formatSLTime(row.submitted_at) + " | " +
           (row.rejection_reason || "No reason recorded") +
           " | Correct";
 

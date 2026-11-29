@@ -321,7 +321,7 @@ async function refreshCatalogue() {
     }
     applyCatalogue(data);
     await setSetting(key,data);
-    catalogueStatus("Catalogue synchronized: "+new Date().toLocaleTimeString());
+    catalogueStatus("Catalogue synchronized: "+new Date().toLocaleTimeString("en-GB",{timeZone:"Asia/Colombo",hour12:true}));
   } catch(error) {console.error(error);catalogueStatus(catalogueReady?"Catalogue: using last synchronized copy":"Catalogue: synchronization required");}
   finally {catalogueRunning=false;}
 }

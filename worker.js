@@ -2363,11 +2363,12 @@ async function closeCashierShift(request, env) {
       .bind(body.shiftId,user.user_id,device.device_id).first();
     if (!shift) return json({error:"Open shift not found for this cashier and terminal"},409);
     const settlementId=crypto.randomUUID();
+    const closedAt=new Date().toISOString().slice(0,19).replace("T"," ");
     // D1 batch is transactional: do not close without recording settlement.
     const results=await env.DB.batch([
-      env.DB.prepare(`UPDATE pos_shifts SET status='closed',counted_cents=?,closed_at=CURRENT_TIMESTAMP
+      env.DB.prepare(`UPDATE pos_shifts SET status='closed',counted_cents=?,closed_at=?
         WHERE shift_id=? AND cashier_id=? AND device_id=? AND status='open'`)
-        .bind(total,body.shiftId,user.user_id,device.device_id),
+        .bind(total,closedAt,body.shiftId,user.user_id,device.device_id),
       env.DB.prepare(`INSERT INTO pos_settlements
         (settlement_id,shift_id,denominations_json,counted_cents)
         SELECT ?,?,?,? WHERE EXISTS (SELECT 1 FROM pos_shifts
@@ -2376,7 +2377,7 @@ async function closeCashierShift(request, env) {
     ]);
     if (results[0].meta.changes!==1 || results[1].meta.changes!==1)
       return json({error:"Shift could not be closed"},409);
-    return json({success:true,shiftId:body.shiftId,settlementId,countedCents:total,status:"pending_approval"});
+    return json({success:true,shiftId:body.shiftId,settlementId,countedCents:total,closedAt,status:"pending_approval"});
   } catch {return json({error:"Unable to close shift; check settlement status"},503);}
 }
 
