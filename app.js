@@ -307,6 +307,23 @@ async function refreshCatalogue() {
     if(cart.size || saving) return;
     if(!catalogueReady && cached?.deviceId===device.deviceId && (!shift?.outletId || cached.outletId===shift.outletId)) applyCatalogue(cached);
     if(!navigator.onLine) {catalogueStatus(catalogueReady?"Catalogue: offline saved copy":"Catalogue: initial online synchronization required");return;}
+    if (
+      navigator.onLine &&
+      Date.now() - (window.__posLastHeartbeat || 0) >= 60000
+    ) {
+      window.__posLastHeartbeat = Date.now();
+
+      fetch("/api/cashier/heartbeat", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: {
+          Authorization: "Bearer " + device.token
+        },
+        signal: AbortSignal.timeout(10000)
+      }).catch(() => {});
+    }
+
     const response=await fetch("/api/cashier/catalogue",{headers:{Authorization:"Bearer "+device.token},cache:"no-store",signal:AbortSignal.timeout(10000)});
     if(response.status===401||response.status===403) {catalogueReady=false; document.getElementById("fast-moving-panel")?.remove(); await setSetting(key,null); catalogueStatus("Catalogue: terminal authorization required");return;}
     if(!response.ok) throw Error("Catalogue request failed");

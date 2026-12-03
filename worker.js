@@ -1830,8 +1830,8 @@ async function adminOperations(request, env, kind) {
     }
     if(kind==="terminals") {
       if(method==="GET") {
-        const rows=await env.DB.prepare(`SELECT t.terminal_id,t.terminal_name,t.device_id,t.outlet_id,t.is_active,o.outlet_name,d.revoked_at FROM outlet_terminals t JOIN outlets o ON o.outlet_id=t.outlet_id LEFT JOIN devices d ON d.device_id=t.device_id ORDER BY o.outlet_name,t.terminal_name`).all();
-        return json({success:true,terminals:rows.results});
+        const rows=await env.DB.prepare(`SELECT t.terminal_id,t.terminal_name,t.device_id,t.outlet_id,t.is_active,o.outlet_name,o.is_active AS outlet_active,d.revoked_at,h.last_seen,u.username AS cashier_name FROM outlet_terminals t JOIN outlets o ON o.outlet_id=t.outlet_id LEFT JOIN devices d ON d.device_id=t.device_id LEFT JOIN pos_device_heartbeat h ON h.device_id=t.device_id AND h.outlet_id=t.outlet_id LEFT JOIN users u ON u.user_id=h.user_id ORDER BY o.outlet_name,t.terminal_name`).all();
+        return json({success:true,terminals:rows.results,serverTime:Date.now()});
       }
       if(method==="POST") {
         if(!id(b.deviceId)||!id(b.outletId)||typeof b.terminalName!=="string"||!b.terminalName.trim()||b.terminalName.length>100)return json({error:"Invalid terminal details"},400);
@@ -2426,6 +2426,61 @@ export default {
       return currentUser(request, env);
     }
 
+
+        if (url.pathname === "/api/cashier/heartbeat") {
+      if (request.method !== "POST") {
+        return json({error:"Method not allowed"},405);
+      }
+
+      try {
+        const user = await authenticateUser(request,env);
+        const device = await authenticateDevice(request,env);
+
+        if (!user || !device) {
+          return json({error:"Authentication required"},401);
+        }
+
+        if (user.role !== "cashier") {
+          return json({error:"Cashier access required"},403);
+        }
+
+        const scope = await env.DB.prepare(`
+          SELECT DISTINCT o.outlet_id
+          FROM outlet_terminals t
+          JOIN outlets o ON o.outlet_id=t.outlet_id
+          JOIN outlet_users u ON u.outlet_id=o.outlet_id
+          WHERE t.device_id=?
+            AND u.user_id=?
+            AND t.is_active=1
+            AND o.is_active=1
+            AND u.is_active=1
+        `).bind(device.device_id,user.user_id).all();
+
+        if (scope.results.length !== 1) {
+          return json({error:"Unauthorized outlet"},403);
+        }
+
+        await env.DB.prepare(`
+          INSERT INTO pos_device_heartbeat
+          (device_id,user_id,outlet_id,last_seen)
+          VALUES (?,?,?,?)
+          ON CONFLICT(device_id) DO UPDATE SET
+            user_id=excluded.user_id,
+            outlet_id=excluded.outlet_id,
+            last_seen=excluded.last_seen
+        `).bind(
+          device.device_id,
+          user.user_id,
+          scope.results[0].outlet_id,
+          Date.now()
+        ).run();
+
+        return json({success:true});
+
+      } catch (error) {
+        return json({error:"Heartbeat unavailable"},503);
+      }
+    }
 
     if (url.pathname === "/api/cashier/catalogue") {
       if (request.method !== "GET") return json({error:"Method not allowed"},405);
