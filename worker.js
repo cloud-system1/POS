@@ -1,3 +1,35 @@
+const POS_RANKING_CACHE = new Map();
+const POS_RANKING_TTL = 15 * 60 * 1000;
+
+async function posCachedRanking(outletId, loader) {
+    const now = Date.now();
+    const cached = POS_RANKING_CACHE.get(outletId);
+
+    if (cached && cached.expiresAt > now) {
+        return cached.value;
+    }
+
+    const result = await loader();
+
+    if (!Array.isArray(result.results)) {
+        throw new Error("Invalid ranking result");
+    }
+
+    POS_RANKING_CACHE.delete(outletId);
+
+    while (POS_RANKING_CACHE.size >= 100) {
+        const oldest = POS_RANKING_CACHE.keys().next().value;
+        POS_RANKING_CACHE.delete(oldest);
+    }
+
+    POS_RANKING_CACHE.set(outletId, {
+        value: {results: result.results},
+        expiresAt: Date.now() + POS_RANKING_TTL
+    });
+
+    return {results: result.results};
+}
+
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -2497,7 +2529,7 @@ export default {
       ]);
       let topProducts = null;
       try {
-        const ranking = await env.DB.prepare(`
+        const ranking = await posCachedRanking(outletId, () => env.DB.prepare(`
           SELECT p.product_id,
                  SUM(json_extract(i.value,'$.qty')) AS quantity
           FROM sales s
@@ -2517,7 +2549,7 @@ export default {
           GROUP BY p.product_id
           ORDER BY quantity DESC,p.product_id ASC
           LIMIT 3
-        `).bind(outletId).all();
+        `).bind(outletId).all());
         topProducts = ranking.results || [];
       } catch (error) {
         console.error("Top products unavailable", error);
